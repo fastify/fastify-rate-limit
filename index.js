@@ -47,6 +47,14 @@ function normalizeIP (ip, ipv6Subnet = defaultIPv6Subnet) {
   return address.correctForm()
 }
 
+function normalizeAllowList (allowList) {
+  if (Array.isArray(allowList)) {
+    return new Set(allowList)
+  }
+
+  return allowList || null
+}
+
 function normalizeIPv6Subnet (ipv6Subnet) {
   if (Number.isFinite(ipv6Subnet) && ipv6Subnet >= 0 && ipv6Subnet <= 128) {
     return Math.trunc(ipv6Subnet)
@@ -114,7 +122,7 @@ async function fastifyRateLimit (fastify, settings) {
   }
 
   globalParams.hook = settings.hook || defaultHook
-  globalParams.allowList = settings.allowList || null
+  globalParams.allowList = normalizeAllowList(settings.allowList)
   globalParams.ban = Number.isFinite(settings.ban) && settings.ban >= 0 ? Math.trunc(settings.ban) : -1
   globalParams.onBanReach = typeof settings.onBanReach === 'function' ? settings.onBanReach : defaultOnFn
   globalParams.onExceeding = typeof settings.onExceeding === 'function' ? settings.onExceeding : defaultOnFn
@@ -210,6 +218,7 @@ function mergeParams (...params) {
     result.ban = -1
   }
 
+  result.allowList = normalizeAllowList(result.allowList)
   result.ipv6Subnet = normalizeIPv6Subnet(result.ipv6Subnet)
 
   if (result.groupId !== undefined && typeof result.groupId !== 'string') {
@@ -264,7 +273,7 @@ async function applyRateLimit (pluginComponent, params, req, callOptions) {
           key
         }
       }
-    } else if (params.allowList.indexOf(key) !== -1) {
+    } else if (params.allowList.has(key)) {
       return {
         isAllowed: true,
         key
