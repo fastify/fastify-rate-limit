@@ -272,6 +272,52 @@ test('With ips allowList', async (t) => {
   t.assert.deepStrictEqual(res.statusCode, 200)
 })
 
+test('With Set allowList, allowed ips should not result in rate limiting', async (t) => {
+  t.plan(3)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 2,
+    timeWindow: '2s',
+    allowList: new Set(['127.0.0.1'])
+  })
+
+  fastify.get('/', async () => 'hello!')
+
+  let res
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+})
+
+test('With Set allowList, not allowed ips should result in rate limiting', async (t) => {
+  t.plan(3)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 2,
+    timeWindow: '2s',
+    allowList: new Set(['1.1.1.1'])
+  })
+
+  fastify.get('/', async () => 'hello!')
+
+  let res
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+})
+
 test('With function allowList', async (t) => {
   t.plan(18)
   const fastify = Fastify()

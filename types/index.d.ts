@@ -139,7 +139,7 @@ declare namespace fastifyRateLimit {
       | string
       | ((req: FastifyRequest, key: string) => number)
       | ((req: FastifyRequest, key: string) => Promise<number>);
-    allowList?: string[] | ((req: FastifyRequest, key: string) => boolean | Promise<boolean>);
+    allowList?: string[] | Set<string> | ((req: FastifyRequest, key: string) => boolean | Promise<boolean>);
     keyGenerator?: (req: FastifyRequest) => string | number | Promise<string | number>;
     ipv6Subnet?: number;
     ban?: number;
