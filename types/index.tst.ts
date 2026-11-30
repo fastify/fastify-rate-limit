@@ -339,6 +339,16 @@ const options13: CreateRateLimitOptions = {
     Promise.resolve('key')
 }
 
+const options14: CreateRateLimitOptions = {
+  allowList: new Set(['127.0.0.1'])
+}
+
+const options15: RateLimitPluginOptions = {
+  allowList: new Set(['127.0.0.1'])
+}
+
+appWithImplicitHttp.register(fastifyRateLimit, options15)
+
 expect(
   appWithImplicitHttp.rateLimit(options11)
 ).type.toBe<preHandlerAsyncHookHandler>()
@@ -347,4 +357,7 @@ expect(
 ).type.toBe<preHandlerAsyncHookHandler>()
 expect(
   appWithImplicitHttp.rateLimit(options13)
+).type.toBe<preHandlerAsyncHookHandler>()
+expect(
+  appWithImplicitHttp.rateLimit(options14)
 ).type.toBe<preHandlerAsyncHookHandler>()

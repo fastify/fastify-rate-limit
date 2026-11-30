@@ -237,6 +237,39 @@ test('With ips allowList', async (t) => {
   t.assert.deepStrictEqual(res.statusCode, 200)
 })
 
+test('With Set allowList on route config', async (t) => {
+  t.plan(3)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false
+  })
+
+  fastify.get(
+    '/',
+    {
+      config: {
+        rateLimit: {
+          max: 2,
+          timeWindow: '2s',
+          allowList: new Set(['127.0.0.1'])
+        }
+      }
+    },
+    async () => 'hello!'
+  )
+
+  let res
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+})
+
 test('With function allowList', async (t) => {
   t.plan(18)
   const fastify = Fastify()
