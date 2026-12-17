@@ -395,7 +395,7 @@ function rateLimitRequestHandler (pluginComponent, params) {
 }
 
 module.exports = fp(fastifyRateLimit, {
-  fastify: '5.x',
+  fastify: '6.x',
   name: '@fastify/rate-limit'
 })
 module.exports.default = fastifyRateLimit
