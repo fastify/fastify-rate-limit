@@ -631,3 +631,62 @@ test('With { refund: true } it throws a clear error when the store has no decr m
   t.assert.deepStrictEqual(res.statusCode, 500)
   t.assert.ok(res.json().message.includes('decr'))
 })
+
+test('createRateLimit supports custom keyGenerator, groupId, function allowList, dynamic max/timeWindow, and skipOnError', async t => {
+  t.plan(6)
+
+  class ErrorStore {
+    incr (_key, cb) {
+      cb(new Error('boom'))
+    }
+
+    child () {
+      return this
+    }
+  }
+
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false,
+    max: 1,
+    timeWindow: 1000
+  })
+
+  const dynamicLimiter = fastify.createRateLimit({
+    keyGenerator: (req) => req.headers['x-key'] || 'default',
+    allowList: (_req, key) => key === 'vip-grp',
+    max: () => 2,
+    timeWindow: () => 5000
+  })
+
+  fastify.get('/dyn', {
+    config: { rateLimit: { max: 10, groupId: '-grp' } }
+  }, async (req) => dynamicLimiter(req))
+
+  const allowed = await fastify.inject({ url: '/dyn', headers: { 'x-key': 'vip' } })
+  t.assert.deepStrictEqual(allowed.json(), { isAllowed: true, key: 'vip-grp' })
+
+  const limited = await fastify.inject({ url: '/dyn', headers: { 'x-key': 'user' } })
+  t.assert.deepStrictEqual(limited.json().key, 'user-grp')
+  t.assert.deepStrictEqual(limited.json().max, 2)
+  t.assert.deepStrictEqual(limited.json().timeWindow, 5000)
+
+  const errFastify = Fastify()
+  await errFastify.register(rateLimit, {
+    global: false,
+    store: ErrorStore,
+    max: 2,
+    timeWindow: 1000
+  })
+
+  const throwLimiter = errFastify.createRateLimit({ skipOnError: false })
+  const skipLimiter = errFastify.createRateLimit({ skipOnError: true })
+  errFastify.get('/throw', async (req) => throwLimiter(req))
+  errFastify.get('/skip', async (req) => skipLimiter(req))
+
+  const throwRes = await errFastify.inject('/throw')
+  t.assert.deepStrictEqual(throwRes.statusCode, 500)
+
+  const skipRes = await errFastify.inject('/skip')
+  t.assert.deepStrictEqual(skipRes.json().remaining, 2)
+})
