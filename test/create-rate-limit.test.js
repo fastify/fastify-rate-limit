@@ -380,8 +380,8 @@ test('With { increment: false } and continueExceeding the peek mirrors the activ
   clock.reset()
 })
 
-test('With { increment: false } and exponentialBackoff the peek reports the base window without escalating it', async t => {
-  t.plan(4)
+test('With { increment: false } and exponentialBackoff the peek reports the backoff window without escalating it', async t => {
+  t.plan(6)
   const clock = mock.timers
   clock.enable(0)
   const fastify = Fastify()
@@ -405,8 +405,24 @@ test('With { increment: false } and exponentialBackoff the peek reports the base
   await fastify.inject('/consume') // current = 3 -> backoff window doubles again
   clock.tick(100)
 
-  // Peek reports the current count and the base-window ttl, without escalating
-  // the backoff window the way a real (incrementing) request would.
+  // Peek reports the current count and the active (2000ms) backoff window ttl,
+  // without escalating it the way a real (incrementing) request would.
+  res = await fastify.inject('/peek')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.json(), {
+    isAllowed: false,
+    key: '127.0.0.1',
+    max: 1,
+    timeWindow: 1000,
+    remaining: 0,
+    ttl: 1900,
+    ttlInSeconds: 2,
+    isExceeded: true,
+    isBanned: false
+  })
+
+  // Past the base window but still inside the backoff window: still exceeded
+  clock.tick(1000)
   res = await fastify.inject('/peek')
   t.assert.deepStrictEqual(res.statusCode, 200)
   t.assert.deepStrictEqual(res.json(), {
@@ -421,7 +437,7 @@ test('With { increment: false } and exponentialBackoff the peek reports the base
     isBanned: false
   })
 
-  // Once the base window elapses, the peek reports a clean state
+  // Once the backoff window elapses, the peek reports a clean state
   clock.tick(1000)
   res = await fastify.inject('/peek')
   t.assert.deepStrictEqual(res.statusCode, 200)
