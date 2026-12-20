@@ -14,11 +14,12 @@ LocalStore.prototype.incr = function (ip, cb, timeWindow, max) {
 
   if (!current) {
     // Item doesn't exist
-    current = { current: 1, ttl: timeWindow, iterationStartMs: nowInMs }
-  } else if (current.iterationStartMs + timeWindow <= nowInMs) {
+    current = { current: 1, ttl: timeWindow, windowTtl: timeWindow, iterationStartMs: nowInMs }
+  } else if (current.iterationStartMs + current.windowTtl <= nowInMs) {
     // Item has expired
     current.current = 1
     current.ttl = timeWindow
+    current.windowTtl = timeWindow
     current.iterationStartMs = nowInMs
   } else {
     // Item is alive
@@ -27,15 +28,17 @@ LocalStore.prototype.incr = function (ip, cb, timeWindow, max) {
     // Reset TLL if max has been exceeded and `continueExceeding` is enabled
     if (this.continueExceeding && current.current > max) {
       current.ttl = timeWindow
+      current.windowTtl = timeWindow
       current.iterationStartMs = nowInMs
     } else if (this.exponentialBackoff && current.current > max) {
       // Handle exponential backoff
       const backoffExponent = current.current - max - 1
       const ttl = timeWindow * (2 ** backoffExponent)
       current.ttl = Number.isSafeInteger(ttl) ? ttl : Number.MAX_SAFE_INTEGER
+      current.windowTtl = current.ttl
       current.iterationStartMs = nowInMs
     } else {
-      current.ttl = timeWindow - (nowInMs - current.iterationStartMs)
+      current.ttl = current.windowTtl - (nowInMs - current.iterationStartMs)
     }
   }
 
@@ -65,14 +68,14 @@ LocalStore.prototype.read = function (ip, cb, timeWindow, max) {
   const nowInMs = Date.now()
   const current = this.lru.get(ip)
 
-  if (!current || current.iterationStartMs + timeWindow <= nowInMs) {
+  if (!current || current.iterationStartMs + current.windowTtl <= nowInMs) {
     // Item doesn't exist or has expired: report a clean state without mutating
     cb(null, { current: 0, ttl: 0 })
     return
   }
 
   // Item is alive: report the current state without mutating
-  const ttl = timeWindow - (nowInMs - current.iterationStartMs)
+  const ttl = current.windowTtl - (nowInMs - current.iterationStartMs)
   cb(null, { current: current.current, ttl })
 }
 
@@ -95,7 +98,7 @@ LocalStore.prototype.decr = function (ip, cb, timeWindow, max) {
   const nowInMs = Date.now()
   const current = this.lru.get(ip)
 
-  if (!current || current.iterationStartMs + timeWindow <= nowInMs) {
+  if (!current || current.iterationStartMs + current.windowTtl <= nowInMs) {
     // Item doesn't exist or has expired: nothing to refund
     cb(null, { current: 0, ttl: 0 })
     return
@@ -105,7 +108,7 @@ LocalStore.prototype.decr = function (ip, cb, timeWindow, max) {
     --current.current
   }
 
-  const ttl = timeWindow - (nowInMs - current.iterationStartMs)
+  const ttl = current.windowTtl - (nowInMs - current.iterationStartMs)
   this.lru.set(ip, current)
   cb(null, { current: current.current, ttl })
 }
