@@ -10,26 +10,58 @@ on:
         options:
           - patch
           - minor
-          - major
-          - prepatch
-          - preminor
-          - premajor
-          - prerelease
-      preid:
-        description: 'Prerelease identifier (e.g. rc), used by the pre* bump types'
-        required: false
-        type: string
-        default: 'rc'
 
 permissions: {}
 
 jobs:
+  # This branch is the fastify 5 maintenance line. Its releases go to `latest`
+  # while this major is still the one on `latest`, and under `fastify5` (not
+  # marked as the latest GitHub release) once the next major has taken `latest`.
+  dist-tag:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      dist-tag: ${{ steps.pick.outputs.dist-tag }}
+      make-latest: ${{ steps.pick.outputs.make-latest }}
+    steps:
+      - name: Pick the dist-tag
+        id: pick
+        # An explicit bash shell runs with -e and pipefail, so a failing gh, jq or
+        # npm call stops the job instead of leaving a value empty.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          pkg=$(gh api "repos/$GITHUB_REPOSITORY/contents/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d)
+          name=$(jq -r .name <<< "$pkg")
+          version=$(jq -r .version <<< "$pkg")
+          latest=$(npm view "$name" dist-tags.latest)
+          major=${version%%.*}
+          latest=${latest%%.*}
+          # Check each value on its own: publishing under `latest` by mistake
+          # would move every user of the newer major back to this one.
+          for v in "$major" "$latest"; do
+            case "$v" in
+              ''|*[!0-9]*) echo "::error::Cannot compare '$name' major '$major' with the latest major '$latest'." && exit 1 ;;
+            esac
+          done
+          if [ "$latest" -gt "$major" ]; then
+            tag=fastify5; make_latest=false
+          else
+            tag=latest; make_latest=true
+          fi
+          echo "$name $major.x: the latest major is $latest, publishing under '$tag'"
+          echo "dist-tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "make-latest=$make_latest" >> "$GITHUB_OUTPUT"
+
   release:
+    needs: dist-tag
     permissions:
       id-token: write # required for npm provenance via OIDC
       contents: write # required to push the release commit and the tag
     uses: fastify/workflows/.github/workflows/reusable-release.yml@731d0cca9a6a5b9586dad6b0326d49001ab9216f
     with:
       semver: ${{ inputs.semver }}
-      preid: ${{ inputs.preid }}
-      dist-tag: ${{ startsWith(inputs.semver, 'pre') && 'next' || 'latest' }}
+      dist-tag: ${{ needs.dist-tag.outputs.dist-tag }}
+      make-latest: ${{ needs.dist-tag.outputs.make-latest == 'true' }}
