@@ -144,6 +144,7 @@ async function fastifyRateLimit (fastify, settings) {
   }
 
   globalParams.skipOnError = typeof settings.skipOnError === 'boolean' ? settings.skipOnError : false
+  globalParams.cache = settings.cache
 
   const pluginComponent = {
     rateLimitRan: Symbol('fastify.request.rateLimitRan'),
