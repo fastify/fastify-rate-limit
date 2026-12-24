@@ -27,8 +27,6 @@ const draftSpecHeaders = {
   retryAfter: 'retry-after'
 }
 
-const defaultOnFn = () => {}
-
 function normalizeIP (ip, ipv6Subnet = defaultIPv6Subnet) {
   if (!isIPv6(ip)) {
     return ip.toLowerCase()
@@ -124,9 +122,9 @@ async function fastifyRateLimit (fastify, settings) {
   globalParams.hook = settings.hook || defaultHook
   globalParams.allowList = normalizeAllowList(settings.allowList)
   globalParams.ban = Number.isFinite(settings.ban) && settings.ban >= 0 ? Math.trunc(settings.ban) : -1
-  globalParams.onBanReach = typeof settings.onBanReach === 'function' ? settings.onBanReach : defaultOnFn
-  globalParams.onExceeding = typeof settings.onExceeding === 'function' ? settings.onExceeding : defaultOnFn
-  globalParams.onExceeded = typeof settings.onExceeded === 'function' ? settings.onExceeded : defaultOnFn
+  globalParams.onBanReach = typeof settings.onBanReach === 'function' ? settings.onBanReach : null
+  globalParams.onExceeding = typeof settings.onExceeding === 'function' ? settings.onExceeding : null
+  globalParams.onExceeded = typeof settings.onExceeded === 'function' ? settings.onExceeded : null
   globalParams.continueExceeding = typeof settings.continueExceeding === 'boolean' ? settings.continueExceeding : false
   globalParams.exponentialBackoff = typeof settings.exponentialBackoff === 'boolean' ? settings.exponentialBackoff : false
   globalParams.ipv6Subnet = normalizeIPv6Subnet(settings.ipv6Subnet)
@@ -177,6 +175,10 @@ async function fastifyRateLimit (fastify, settings) {
     })
   }
 
+  const globalHookHandler = globalParams.global
+    ? rateLimitRequestHandler(pluginComponent, globalParams)
+    : null
+
   fastify.addHook('onRoute', (routeOptions) => {
     if (routeOptions.config?.rateLimit != null) {
       if (typeof routeOptions.config.rateLimit === 'object') {
@@ -184,13 +186,13 @@ async function fastifyRateLimit (fastify, settings) {
         const mergedRateLimitParams = mergeParams(globalParams, routeOptions.config.rateLimit, { routeInfo: routeOptions })
         newPluginComponent.store = pluginComponent.store.child(mergedRateLimitParams)
 
-        addRouteRateHook(newPluginComponent, mergedRateLimitParams, routeOptions)
+        addRouteRateHook(mergedRateLimitParams.hook, rateLimitRequestHandler(newPluginComponent, mergedRateLimitParams), routeOptions)
       } else if (routeOptions.config.rateLimit !== false) {
         throw new Error('Unknown value for route rate-limit configuration')
       }
     } else if (globalParams.global) {
       // As the endpoint does not have a custom configuration, use the global one
-      addRouteRateHook(pluginComponent, globalParams, routeOptions)
+      addRouteRateHook(globalParams.hook, globalHookHandler, routeOptions)
     }
   })
 }
@@ -239,9 +241,7 @@ function createLimiterArgs (pluginComponent, globalParams, options) {
   return [pluginComponent, globalParams]
 }
 
-function addRouteRateHook (pluginComponent, params, routeOptions) {
-  const hook = params.hook
-  const hookHandler = rateLimitRequestHandler(pluginComponent, params)
+function addRouteRateHook (hook, hookHandler, routeOptions) {
   if (Array.isArray(routeOptions[hook])) {
     routeOptions[hook].push(hookHandler)
   } else if (typeof routeOptions[hook] === 'function') {
@@ -335,46 +335,78 @@ async function applyRateLimit (pluginComponent, params, req, callOptions) {
 }
 
 function rateLimitRequestHandler (pluginComponent, params) {
-  const { rateLimitRan } = pluginComponent
+  const { rateLimitRan, store } = pluginComponent
+  const {
+    keyGenerator,
+    ipv6Subnet,
+    allowList,
+    groupId,
+    max: maxOpt,
+    timeWindow: timeWindowOpt,
+    ban,
+    skipOnError,
+    onExceeding,
+    onExceeded,
+    onBanReach,
+    errorResponseBuilder,
+    labels,
+    addHeaders,
+    addHeadersOnExceeding
+  } = params
 
-  return async (req, res) => {
-    if (req[rateLimitRan]) {
+  const isDefaultKeyGen = keyGenerator === defaultKeyGenerator
+  const isAllowListFn = typeof allowList === 'function'
+  const isStaticMax = typeof maxOpt === 'number'
+  const isStaticTimeWindow = typeof timeWindowOpt === 'number'
+  const hasBan = ban !== -1
+
+  const headerLimit = labels.rateLimit
+  const headerRemaining = labels.rateRemaining
+  const headerReset = labels.rateReset
+  const headerRetryAfter = labels.retryAfter
+
+  const addLimitOnExceeding = Boolean(addHeadersOnExceeding[headerLimit])
+  const addRemainingOnExceeding = Boolean(addHeadersOnExceeding[headerRemaining])
+  const addResetOnExceeding = Boolean(addHeadersOnExceeding[headerReset])
+
+  const addLimitOnExceeded = Boolean(addHeaders[headerLimit])
+  const addRemainingOnExceeded = Boolean(addHeaders[headerRemaining])
+  const addResetOnExceeded = Boolean(addHeaders[headerReset])
+  const addRetryAfterOnExceeded = Boolean(addHeaders[headerRetryAfter])
+
+  function finishIncr (req, res, done, key, max, err, storeRes) {
+    let current = 0
+    let ttl = 0
+    let ttlInSeconds = 0
+
+    if (err) {
+      if (!skipOnError) {
+        done(err)
+        return
+      }
+    } else {
+      current = storeRes.current
+      ttl = storeRes.ttl
+      ttlInSeconds = Math.ceil(ttl / 1000)
+    }
+
+    if (current <= max) {
+      if (addLimitOnExceeding) { res.header(headerLimit, max) }
+      if (addRemainingOnExceeding) { res.header(headerRemaining, max - current) }
+      if (addResetOnExceeding) { res.header(headerReset, ttlInSeconds) }
+
+      if (onExceeding) { onExceeding(req, key) }
+
+      done()
       return
     }
 
-    req[rateLimitRan] = true
+    if (onExceeded) { onExceeded(req, key) }
 
-    const rateLimit = await applyRateLimit(pluginComponent, params, req)
-    if (rateLimit.isAllowed) {
-      return
-    }
-
-    const {
-      key,
-      max,
-      remaining,
-      ttl,
-      ttlInSeconds,
-      isExceeded,
-      isBanned
-    } = rateLimit
-
-    if (!isExceeded) {
-      if (params.addHeadersOnExceeding[params.labels.rateLimit]) { res.header(params.labels.rateLimit, max) }
-      if (params.addHeadersOnExceeding[params.labels.rateRemaining]) { res.header(params.labels.rateRemaining, remaining) }
-      if (params.addHeadersOnExceeding[params.labels.rateReset]) { res.header(params.labels.rateReset, ttlInSeconds) }
-
-      params.onExceeding(req, key)
-
-      return
-    }
-
-    params.onExceeded(req, key)
-
-    if (params.addHeaders[params.labels.rateLimit]) { res.header(params.labels.rateLimit, max) }
-    if (params.addHeaders[params.labels.rateRemaining]) { res.header(params.labels.rateRemaining, 0) }
-    if (params.addHeaders[params.labels.rateReset]) { res.header(params.labels.rateReset, ttlInSeconds) }
-    if (params.addHeaders[params.labels.retryAfter]) { res.header(params.labels.retryAfter, ttlInSeconds) }
+    if (addLimitOnExceeded) { res.header(headerLimit, max) }
+    if (addRemainingOnExceeded) { res.header(headerRemaining, 0) }
+    if (addResetOnExceeded) { res.header(headerReset, ttlInSeconds) }
+    if (addRetryAfterOnExceeded) { res.header(headerRetryAfter, ttlInSeconds) }
 
     const respCtx = {
       statusCode: 429,
@@ -384,13 +416,156 @@ function rateLimitRequestHandler (pluginComponent, params) {
       after: format(ttlInSeconds * 1000, true)
     }
 
-    if (isBanned) {
+    if (hasBan && current - max > ban) {
       respCtx.statusCode = 403
       respCtx.ban = true
-      params.onBanReach(req, key)
+      if (onBanReach) { onBanReach(req, key) }
     }
 
-    throw params.errorResponseBuilder(req, respCtx)
+    done(errorResponseBuilder(req, respCtx))
+  }
+
+  function runStore (req, res, done, key, max, timeWindow) {
+    store.incr(key, (err, storeRes) => {
+      finishIncr(req, res, done, key, max, err, storeRes)
+    }, timeWindow, max)
+  }
+
+  function afterMax (req, res, done, key, max) {
+    if (isStaticTimeWindow) {
+      runStore(req, res, done, key, max, timeWindowOpt)
+      return
+    }
+
+    const tw = timeWindowOpt(req, key)
+    if (tw && typeof tw.then === 'function') {
+      tw.then((resolvedTw) => runStore(req, res, done, key, max, resolvedTw), done)
+      return
+    }
+
+    runStore(req, res, done, key, max, tw)
+  }
+
+  function afterAllowList (req, res, done, key) {
+    if (isStaticMax) {
+      afterMax(req, res, done, key, maxOpt)
+      return
+    }
+
+    const maxVal = maxOpt(req, key)
+    if (maxVal && typeof maxVal.then === 'function') {
+      maxVal.then((resolvedMax) => afterMax(req, res, done, key, resolvedMax), done)
+      return
+    }
+
+    afterMax(req, res, done, key, maxVal)
+  }
+
+  function afterKey (req, res, done, key) {
+    if (groupId) {
+      key += groupId
+    }
+
+    if (allowList) {
+      if (isAllowListFn) {
+        const allowed = allowList(req, key)
+        if (allowed && typeof allowed.then === 'function') {
+          allowed.then((val) => {
+            if (val) {
+              done()
+            } else {
+              afterAllowList(req, res, done, key)
+            }
+          }, done)
+          return
+        }
+        if (allowed) {
+          done()
+          return
+        }
+      } else if (allowList.indexOf(key) !== -1) {
+        done()
+        return
+      }
+    }
+
+    afterAllowList(req, res, done, key)
+  }
+
+  function runDynamic (req, res, done) {
+    if (req[rateLimitRan]) {
+      done()
+      return
+    }
+
+    req[rateLimitRan] = true
+
+    const key = isDefaultKeyGen
+      ? defaultKeyGenerator(req, ipv6Subnet)
+      : keyGenerator(req)
+
+    if (key && typeof key.then === 'function') {
+      key.then((resolvedKey) => afterKey(req, res, done, resolvedKey), done)
+      return
+    }
+
+    afterKey(req, res, done, key)
+  }
+
+  function runFast (req, res, done) {
+    if (req[rateLimitRan]) {
+      done()
+      return
+    }
+
+    req[rateLimitRan] = true
+
+    let key = defaultKeyGenerator(req, ipv6Subnet)
+    if (groupId) {
+      key += groupId
+    }
+
+    if (allowList && allowList.indexOf(key) !== -1) {
+      done()
+      return
+    }
+
+    store.incr(key, (err, storeRes) => {
+      finishIncr(req, res, done, key, maxOpt, err, storeRes)
+    }, timeWindowOpt, maxOpt)
+  }
+
+  const runner = (isDefaultKeyGen && !isAllowListFn && isStaticMax && isStaticTimeWindow)
+    ? runFast
+    : runDynamic
+
+  if (params.hook === 'preParsing') {
+    return function rateLimitPreParsingHook (req, res, payload, done) {
+      runner(req, res, (err) => {
+        if (err) {
+          done(err)
+        } else {
+          done(null, payload)
+        }
+      })
+    }
+  }
+
+  return function rateLimitHook (req, res, done) {
+    if (typeof done === 'function') {
+      runner(req, res, done)
+      return
+    }
+
+    return new Promise((resolve, reject) => {
+      runner(req, res, (err) => {
+        if (err) {
+          reject(err)
+        } else {
+          resolve()
+        }
+      })
+    })
   }
 }
 
