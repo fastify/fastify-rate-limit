@@ -243,7 +243,7 @@ function addRouteRateHook (pluginComponent, params, routeOptions) {
   const hook = params.hook
   const hookHandler = rateLimitRequestHandler(pluginComponent, params)
   if (Array.isArray(routeOptions[hook])) {
-    routeOptions[hook].push(hookHandler)
+    routeOptions[hook] = [...routeOptions[hook], hookHandler]
   } else if (typeof routeOptions[hook] === 'function') {
     routeOptions[hook] = [routeOptions[hook], hookHandler]
   } else {
