@@ -1495,3 +1495,140 @@ test('wrong timewindow', async (t) => {
   t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '0')
   clock.reset()
 })
+
+test('on preParsing hook', async (t) => {
+  t.plan(4)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: 10000,
+    hook: 'preParsing'
+  })
+
+  fastify.post('/', async (req) => {
+    t.assert.deepStrictEqual(req.body, { hello: 'world' })
+    return { ok: true }
+  })
+
+  const first = await fastify.inject({
+    method: 'POST',
+    url: '/',
+    payload: { hello: 'world' }
+  })
+  const second = await fastify.inject({
+    method: 'POST',
+    url: '/',
+    payload: { hello: 'world' }
+  })
+
+  t.assert.deepStrictEqual(first.statusCode, 200)
+  t.assert.deepStrictEqual(second.statusCode, 429)
+  t.assert.deepStrictEqual(second.headers['x-ratelimit-remaining'], '0')
+})
+
+test('async max and async timeWindow functions', async (t) => {
+  t.plan(4)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false
+  })
+
+  fastify.get('/', {
+    config: {
+      rateLimit: {
+        max: async () => 1,
+        timeWindow: async () => 10000,
+        allowList: ['10.0.0.1async-group'],
+        groupId: 'async-group'
+      }
+    }
+  }, async () => 'ok')
+
+  const allowed = await fastify.inject({ url: '/', remoteAddress: '10.0.0.1' })
+  const first = await fastify.inject({ url: '/', remoteAddress: '10.0.0.2' })
+  const second = await fastify.inject({ url: '/', remoteAddress: '10.0.0.2' })
+
+  t.assert.deepStrictEqual(allowed.statusCode, 200)
+  t.assert.deepStrictEqual(first.statusCode, 200)
+  t.assert.deepStrictEqual(first.headers['x-ratelimit-limit'], '1')
+  t.assert.deepStrictEqual(second.statusCode, 429)
+})
+
+test('dynamic config hook does not run twice on the same request', async (t) => {
+  t.plan(2)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: () => 2,
+    timeWindow: 10000
+  })
+
+  const extraHook = fastify.rateLimit({ max: () => 2 })
+  fastify.get('/', { preHandler: extraHook }, async () => 'ok')
+
+  const res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '1')
+})
+
+test('fastify.rateLimit() can be awaited directly without done callback', async (t) => {
+  t.plan(2)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false,
+    max: 1,
+    timeWindow: 10000
+  })
+
+  const hook = fastify.rateLimit()
+  const headers = {}
+  const fakeReply = {
+    header (k, v) { headers[k] = v; return this }
+  }
+
+  await hook({ ip: '127.0.0.1', routeOptions: { config: {} } }, fakeReply)
+  t.assert.deepStrictEqual(headers['x-ratelimit-remaining'], 0)
+
+  await t.assert.rejects(
+    () => hook({ ip: '127.0.0.1', routeOptions: { config: {} } }, fakeReply),
+    { statusCode: 429 }
+  )
+})
+
+test('store errors respect skipOnError in callback hook', async (t) => {
+  t.plan(3)
+
+  class FailingStore {
+    incr (_key, cb) {
+      cb(new Error('store failure'))
+    }
+
+    child () {
+      return this
+    }
+  }
+
+  const fastifyThrow = Fastify()
+  await fastifyThrow.register(rateLimit, {
+    max: 1,
+    timeWindow: 1000,
+    store: FailingStore,
+    skipOnError: false
+  })
+  fastifyThrow.get('/', async () => 'ok')
+
+  const errRes = await fastifyThrow.inject('/')
+  t.assert.deepStrictEqual(errRes.statusCode, 500)
+
+  const fastifySkip = Fastify()
+  await fastifySkip.register(rateLimit, {
+    max: 1,
+    timeWindow: 1000,
+    store: FailingStore,
+    skipOnError: true
+  })
+  fastifySkip.get('/', async () => 'ok')
+
+  const okRes = await fastifySkip.inject('/')
+  t.assert.deepStrictEqual(okRes.statusCode, 200)
+  t.assert.deepStrictEqual(okRes.headers['x-ratelimit-remaining'], '1')
+})
