@@ -55,6 +55,22 @@ function normalizeAllowList (allowList) {
   return allowList || null
 }
 
+function normalizeMax (max) {
+  if (Number.isFinite(max) && max >= 0) {
+    return Math.trunc(max)
+  }
+
+  return defaultMax
+}
+
+function normalizeTimeWindow (timeWindow) {
+  if (Number.isFinite(timeWindow) && timeWindow >= 0) {
+    return Math.trunc(timeWindow)
+  }
+
+  return defaultTimeWindow
+}
+
 function normalizeIPv6Subnet (ipv6Subnet) {
   if (Number.isFinite(ipv6Subnet) && ipv6Subnet >= 0 && ipv6Subnet <= 128) {
     return Math.trunc(ipv6Subnet)
@@ -98,27 +114,17 @@ async function fastifyRateLimit (fastify, settings) {
   }, settings.addHeadersOnExceeding)
 
   // Global maximum allowed requests
-  if (Number.isFinite(settings.max) && settings.max >= 0) {
-    globalParams.max = Math.trunc(settings.max)
-  } else if (
-    typeof settings.max === 'function'
-  ) {
-    globalParams.max = settings.max
-  } else {
-    globalParams.max = defaultMax
-  }
+  globalParams.max = typeof settings.max === 'function'
+    ? settings.max
+    : normalizeMax(settings.max)
 
   // Global time window
-  if (Number.isFinite(settings.timeWindow) && settings.timeWindow >= 0) {
-    globalParams.timeWindow = Math.trunc(settings.timeWindow)
+  if (typeof settings.timeWindow === 'function') {
+    globalParams.timeWindow = settings.timeWindow
   } else if (typeof settings.timeWindow === 'string') {
     globalParams.timeWindow = parse(settings.timeWindow)
-  } else if (
-    typeof settings.timeWindow === 'function'
-  ) {
-    globalParams.timeWindow = settings.timeWindow
   } else {
-    globalParams.timeWindow = defaultTimeWindow
+    globalParams.timeWindow = normalizeTimeWindow(settings.timeWindow)
   }
 
   globalParams.hook = settings.hook || defaultHook
@@ -198,18 +204,14 @@ async function fastifyRateLimit (fastify, settings) {
 function mergeParams (...params) {
   const result = Object.assign({}, ...params)
 
-  if (Number.isFinite(result.timeWindow) && result.timeWindow >= 0) {
-    result.timeWindow = Math.trunc(result.timeWindow)
-  } else if (typeof result.timeWindow === 'string') {
+  if (typeof result.timeWindow === 'string') {
     result.timeWindow = parse(result.timeWindow)
   } else if (typeof result.timeWindow !== 'function') {
-    result.timeWindow = defaultTimeWindow
+    result.timeWindow = normalizeTimeWindow(result.timeWindow)
   }
 
-  if (Number.isFinite(result.max) && result.max >= 0) {
-    result.max = Math.trunc(result.max)
-  } else if (typeof result.max !== 'function') {
-    result.max = defaultMax
+  if (typeof result.max !== 'function') {
+    result.max = normalizeMax(result.max)
   }
 
   if (Number.isFinite(result.ban) && result.ban >= 0) {
@@ -281,8 +283,8 @@ async function applyRateLimit (pluginComponent, params, req, callOptions) {
     }
   }
 
-  const max = typeof params.max === 'number' ? params.max : await params.max(req, key)
-  const timeWindow = typeof params.timeWindow === 'number' ? params.timeWindow : await params.timeWindow(req, key)
+  const max = typeof params.max === 'number' ? params.max : normalizeMax(await params.max(req, key))
+  const timeWindow = typeof params.timeWindow === 'number' ? params.timeWindow : normalizeTimeWindow(await params.timeWindow(req, key))
   let current = 0
   let ttl = 0
   let ttlInSeconds = 0
