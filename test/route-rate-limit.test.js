@@ -454,6 +454,41 @@ test('With keyGenerator', async (t) => {
   clock.reset()
 })
 
+test('honours global cache on routes with custom config', async (t) => {
+  t.plan(4)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false,
+    cache: 2,
+    keyGenerator: (req) => req.headers['x-key']
+  })
+
+  fastify.get(
+    '/',
+    {
+      config: {
+        rateLimit: {
+          max: 1,
+          timeWindow: 10000
+        }
+      }
+    },
+    async () => 'hello!'
+  )
+
+  const requestSequence = [
+    { headers: { 'x-key': 'a' }, status: 200, url: '/' },
+    { headers: { 'x-key': 'b' }, status: 200, url: '/' },
+    { headers: { 'x-key': 'c' }, status: 200, url: '/' },
+    { headers: { 'x-key': 'a' }, status: 200, url: '/' }
+  ]
+
+  for (const item of requestSequence) {
+    const res = await fastify.inject({ url: item.url, headers: item.headers })
+    t.assert.deepStrictEqual(res.statusCode, item.status)
+  }
+})
+
 test('no rate limit without settings', async (t) => {
   t.plan(3)
   const fastify = Fastify()
