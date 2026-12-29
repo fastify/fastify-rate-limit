@@ -578,6 +578,48 @@ test('does not override onRequest', async (t) => {
   t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '1')
 })
 
+test('does not mutate route hook arrays shared between routes', async (t) => {
+  const fastify = Fastify()
+  await fastify.register(rateLimit, { global: false })
+
+  const sharedOnRequest = [async () => {}]
+
+  fastify.get(
+    '/feed',
+    {
+      exposeHeadRoute: false,
+      onRequest: sharedOnRequest,
+      config: { rateLimit: { max: 1000, timeWindow: 60000 } }
+    },
+    async () => 'feed'
+  )
+
+  fastify.post(
+    '/login',
+    {
+      onRequest: sharedOnRequest,
+      config: { rateLimit: { max: 2, timeWindow: 60000 } }
+    },
+    async () => 'login'
+  )
+
+  t.assert.deepStrictEqual(sharedOnRequest.length, 1)
+
+  let res
+
+  for (let i = 0; i < 2; i++) {
+    res = await fastify.inject({ method: 'POST', url: '/login' })
+    t.assert.deepStrictEqual(res.statusCode, 200)
+    t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '2')
+  }
+
+  for (let i = 0; i < 3; i++) {
+    res = await fastify.inject({ method: 'POST', url: '/login' })
+    t.assert.deepStrictEqual(res.statusCode, 429)
+    t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '2')
+  }
+})
+
 test('onExceeding and onExceeded events', async (t) => {
   t.plan(11)
 
@@ -1225,6 +1267,25 @@ test('avoid double onRequest', async (t) => {
   })
   t.assert.deepStrictEqual(res.statusCode, 200)
   t.assert.deepStrictEqual(keyGeneratorCallCount, 1)
+})
+
+test('skips route rate limiter when rate limiting already ran', async (t) => {
+  const fastify = Fastify()
+  await fastify.register(rateLimit, { global: false })
+
+  fastify.get(
+    '/',
+    {
+      onRequest: fastify.rateLimit({ max: 10, timeWindow: 60000 }),
+      config: { rateLimit: { max: 2, timeWindow: 60000 } }
+    },
+    async () => 'hello!'
+  )
+
+  const res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '10')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '9')
 })
 
 test('Allow multiple different rate limiter registrations', async (t) => {
