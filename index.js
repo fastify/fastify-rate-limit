@@ -1,6 +1,6 @@
 'use strict'
 
-const { isIPv6 } = require('node:net')
+const { isIP, isIPv6 } = require('node:net')
 const { Address6 } = require('ip-address')
 const fp = require('fastify-plugin')
 const { parse, format } = require('@lukeed/ms')
@@ -48,8 +48,18 @@ function normalizeIP (ip, ipv6Subnet = defaultIPv6Subnet) {
 }
 
 function normalizeAllowList (allowList) {
-  if (Array.isArray(allowList)) {
-    return new Set(allowList)
+  if (Array.isArray(allowList) || allowList instanceof Set) {
+    const normalized = new Set()
+    for (const entry of allowList) {
+      normalized.add(entry)
+      // Also store the canonical form of IP entries, so that another
+      // spelling of the same address (e.g. `2001:0DB8::5` or an
+      // IPv4-mapped `::ffff:127.0.0.1`) still matches the request IP.
+      if (typeof entry === 'string' && isIP(entry)) {
+        normalized.add(normalizeIP(entry, 128))
+      }
+    }
+    return normalized
   }
 
   return allowList || null
@@ -255,10 +265,21 @@ async function applyRateLimit (pluginComponent, params, req, callOptions) {
   const { store } = pluginComponent
 
   // Retrieve the key from the generator (the global one or the one defined in the endpoint)
-  let key = params.keyGenerator === defaultKeyGenerator
+  const isDefaultKeyGenerator = params.keyGenerator === defaultKeyGenerator
+  let key = isDefaultKeyGenerator
     ? defaultKeyGenerator(req, params.ipv6Subnet)
     : await params.keyGenerator(req)
   const groupId = req.routeOptions.config?.rateLimit?.groupId
+
+  // The allow list holds IPs (or custom keys), so it must be checked
+  // against the key before the groupId suffix is appended. With the
+  // default key generator the key is the IPv6 subnet-masked address,
+  // so also check the exact, unmasked IP: listing `2001:db8::5` should
+  // exclude that address, not require listing its whole subnet.
+  const allowListKeys = [key]
+  if (isDefaultKeyGenerator && params.allowList && typeof params.allowList !== 'function') {
+    allowListKeys.push(normalizeIP(req.ip, 128))
+  }
 
   if (groupId) {
     key += groupId
@@ -273,7 +294,7 @@ async function applyRateLimit (pluginComponent, params, req, callOptions) {
           key
         }
       }
-    } else if (params.allowList.has(key)) {
+    } else if (allowListKeys.some((allowListKey) => params.allowList.has(allowListKey))) {
       return {
         isAllowed: true,
         key
