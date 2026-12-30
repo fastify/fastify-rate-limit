@@ -195,8 +195,14 @@ async function fastifyRateLimit (fastify, settings) {
   })
 }
 
-function mergeParams (...params) {
-  const result = Object.assign({}, ...params)
+function mergeParams (globalParams, routeParams, extraParams) {
+  const result = Object.assign({}, globalParams, routeParams, extraParams)
+
+  // Header options are overridden per header, like at plugin registration
+  // where a partial object is merged over the defaults. Replacing the whole
+  // object here would silently drop every header the route did not mention.
+  result.addHeaders = Object.assign({}, globalParams.addHeaders, routeParams.addHeaders)
+  result.addHeadersOnExceeding = Object.assign({}, globalParams.addHeadersOnExceeding, routeParams.addHeadersOnExceeding)
 
   if (Number.isFinite(result.timeWindow) && result.timeWindow >= 0) {
     result.timeWindow = Math.trunc(result.timeWindow)
