@@ -318,6 +318,83 @@ test('With Set allowList, not allowed ips should result in rate limiting', async
   t.assert.deepStrictEqual(res.statusCode, 429)
 })
 
+test('With IPv6 allowList, allowed ips should not result in rate limiting', async (t) => {
+  t.plan(6)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: '2s',
+    allowList: ['::1', '2001:db8::5']
+  })
+
+  fastify.get('/', async () => 'hello!')
+
+  for (const remoteAddress of ['::1', '2001:db8::5']) {
+    for (let i = 0; i < 3; i++) {
+      const res = await fastify.inject({ url: '/', remoteAddress })
+      t.assert.deepStrictEqual(res.statusCode, 200)
+    }
+  }
+})
+
+test('With IPv6 allowList, other ips in the same subnet should result in rate limiting', async (t) => {
+  t.plan(2)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: '2s',
+    allowList: ['2001:db8::5']
+  })
+
+  fastify.get('/', async () => 'hello!')
+
+  let res = await fastify.inject({ url: '/', remoteAddress: '2001:db8::9999' })
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject({ url: '/', remoteAddress: '2001:db8::9999' })
+  t.assert.deepStrictEqual(res.statusCode, 429)
+})
+
+test('With IPv6 allowList, a different spelling of the same ip should match', async (t) => {
+  t.plan(3)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: '2s',
+    allowList: new Set(['2001:0DB8:0000:0000:0000:0000:0000:0005'])
+  })
+
+  fastify.get('/', async () => 'hello!')
+
+  for (let i = 0; i < 3; i++) {
+    const res = await fastify.inject({ url: '/', remoteAddress: '2001:db8::5' })
+    t.assert.deepStrictEqual(res.statusCode, 200)
+  }
+})
+
+test('With ips allowList and groupId, allowed ips should not result in rate limiting', async (t) => {
+  t.plan(6)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: '2s',
+    allowList: ['127.0.0.1', '2001:db8::5']
+  })
+
+  fastify.get('/', {
+    config: {
+      rateLimit: { groupId: 'OTP' }
+    }
+  }, async () => 'hello!')
+
+  for (const remoteAddress of ['127.0.0.1', '2001:db8::5']) {
+    for (let i = 0; i < 3; i++) {
+      const res = await fastify.inject({ url: '/', remoteAddress })
+      t.assert.deepStrictEqual(res.statusCode, 200)
+    }
+  }
+})
+
 test('With function allowList', async (t) => {
   t.plan(18)
   const fastify = Fastify()
