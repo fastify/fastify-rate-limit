@@ -1049,6 +1049,87 @@ test('hide rate limit headers at all times', async (t) => {
   clock.reset()
 })
 
+test('partial route addHeaders only overrides the headers it mentions', async (t) => {
+  t.plan(9)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: 10000,
+    addHeaders: {
+      'x-ratelimit-limit': false
+    }
+  })
+
+  fastify.get(
+    '/',
+    {
+      config: {
+        rateLimit: {
+          addHeaders: {
+            'x-ratelimit-remaining': false
+          }
+        }
+      }
+    },
+    async () => 'hello'
+  )
+
+  let res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '1')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '0')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-reset'], '10')
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  // Hidden globally, and the route does not mention it
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], undefined)
+  // Hidden by the route override
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], undefined)
+  // Mentioned by neither: the global defaults still apply
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-reset'], '10')
+  t.assert.deepStrictEqual(res.headers['retry-after'], '10')
+})
+
+test('partial route addHeadersOnExceeding only overrides the headers it mentions', async (t) => {
+  t.plan(9)
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    max: 1,
+    timeWindow: 10000
+  })
+
+  fastify.get(
+    '/',
+    {
+      config: {
+        rateLimit: {
+          addHeadersOnExceeding: {
+            'x-ratelimit-remaining': false
+          },
+          addHeaders: {
+            'retry-after': false
+          }
+        }
+      }
+    },
+    async () => 'hello'
+  )
+
+  let res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '1')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], undefined)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-reset'], '10')
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-limit'], '1')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '0')
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-reset'], '10')
+  t.assert.deepStrictEqual(res.headers['retry-after'], undefined)
+})
+
 test('global timeWindow when not set in routes', async (t) => {
   t.plan(4)
   const fastify = Fastify()
