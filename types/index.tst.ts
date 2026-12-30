@@ -221,6 +221,22 @@ appWithImplicitHttp.get(
   }
 )
 
+appWithImplicitHttp.get(
+  '/partial-headers',
+  {
+    config: {
+      rateLimit: {
+        max: 10,
+        addHeaders: { 'retry-after': false },
+        addHeadersOnExceeding: { 'x-ratelimit-remaining': false }
+      }
+    }
+  },
+  () => {
+    return 'limited'
+  }
+)
+
 const appWithHttp2: FastifyInstance<
   http2.Http2Server,
   http2.Http2ServerRequest,

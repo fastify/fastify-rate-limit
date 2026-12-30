@@ -165,7 +165,10 @@ declare namespace fastifyRateLimit {
     onExceeding?: (req: FastifyRequest, key: string) => void;
     onExceeded?: (req: FastifyRequest, key: string) => void;
     exponentialBackoff?: boolean;
-
+    addHeaders?: DefaultAddHeaders | DraftSpecAddHeaders;
+    addHeadersOnExceeding?:
+    | DefaultAddHeadersOnExceeding
+    | DraftSpecAddHeadersOnExceeding;
   }
 
   export interface RateLimitPluginOptions extends RateLimitOptions {
@@ -173,10 +176,6 @@ declare namespace fastifyRateLimit {
     cache?: number;
     redis?: any;
     nameSpace?: string;
-    addHeaders?: DefaultAddHeaders | DraftSpecAddHeaders;
-    addHeadersOnExceeding?:
-    | DefaultAddHeadersOnExceeding
-    | DraftSpecAddHeadersOnExceeding;
   }
   export const fastifyRateLimit: FastifyRateLimit
   export function normalizeIP (ip: string, ipv6Subnet?: number): string
