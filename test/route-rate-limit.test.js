@@ -1861,3 +1861,60 @@ test('With NaN in subroute config', async (t) => {
 
   clock.reset()
 })
+
+test('With a store override in route config it uses that store, not the registered one', async (t) => {
+  t.plan(5)
+
+  let constructed = 0
+  let increments = 0
+  class CountingStore {
+    constructor () {
+      constructed++
+      this.current = 0
+    }
+
+    incr (ip, cb, timeWindow) {
+      increments++
+      this.current++
+      cb(null, { current: this.current, ttl: timeWindow })
+    }
+
+    child () {
+      return this
+    }
+  }
+
+  const fastify = Fastify({ exposeHeadRoutes: false })
+  await fastify.register(rateLimit, {
+    max: 100,
+    timeWindow: 1000
+  })
+
+  fastify.get(
+    '/custom-store',
+    {
+      config: {
+        rateLimit: {
+          store: CountingStore,
+          max: 1,
+          timeWindow: 1000
+        }
+      }
+    },
+    async () => 'hello'
+  )
+
+  fastify.get('/registered-store', async () => 'hello')
+
+  let res = await fastify.inject('/custom-store')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/custom-store')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  t.assert.deepStrictEqual(constructed, 1)
+  t.assert.deepStrictEqual(increments, 2)
+
+  // Routes without an override keep using the registered store and its limit
+  res = await fastify.inject('/registered-store')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+})

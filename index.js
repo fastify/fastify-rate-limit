@@ -182,7 +182,7 @@ async function fastifyRateLimit (fastify, settings) {
       if (typeof routeOptions.config.rateLimit === 'object') {
         const newPluginComponent = Object.create(pluginComponent)
         const mergedRateLimitParams = mergeParams(globalParams, routeOptions.config.rateLimit, { routeInfo: routeOptions })
-        newPluginComponent.store = pluginComponent.store.child(mergedRateLimitParams)
+        newPluginComponent.store = createStore(pluginComponent, mergedRateLimitParams)
 
         addRouteRateHook(newPluginComponent, mergedRateLimitParams, routeOptions)
       } else if (routeOptions.config.rateLimit !== false) {
@@ -232,11 +232,26 @@ function createLimiterArgs (pluginComponent, globalParams, options) {
   if (typeof options === 'object') {
     const newPluginComponent = Object.create(pluginComponent)
     const mergedRateLimitParams = mergeParams(globalParams, options, { routeInfo: {} })
-    newPluginComponent.store = newPluginComponent.store.child(mergedRateLimitParams)
+    newPluginComponent.store = createStore(pluginComponent, mergedRateLimitParams)
     return [newPluginComponent, mergedRateLimitParams]
   }
 
   return [pluginComponent, globalParams]
+}
+
+// A `store` passed with the route/manual options replaces the store
+// configured at registration for that limiter only, so it is instantiated
+// with the merged params (the same contract as registration). Without an
+// override, the limiter keeps using a child of the registered store.
+// Note globalParams never carries `store`, so mergedRateLimitParams.store
+// is only set when the route/manual options actually override it.
+function createStore (pluginComponent, mergedRateLimitParams) {
+  if (mergedRateLimitParams.store) {
+    const Store = mergedRateLimitParams.store
+    return new Store(mergedRateLimitParams)
+  }
+
+  return pluginComponent.store.child(mergedRateLimitParams)
 }
 
 function addRouteRateHook (pluginComponent, params, routeOptions) {

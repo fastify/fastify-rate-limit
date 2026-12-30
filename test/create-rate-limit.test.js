@@ -647,3 +647,103 @@ test('With { refund: true } it throws a clear error when the store has no decr m
   t.assert.deepStrictEqual(res.statusCode, 500)
   t.assert.ok(res.json().message.includes('decr'))
 })
+
+test('With a store override in createRateLimit options it uses that store, not the registered one', async t => {
+  t.plan(9)
+
+  let constructed = 0
+  let increments = 0
+  let storeOptions
+  class CountingStore {
+    constructor (options) {
+      constructed++
+      storeOptions = options
+      this.current = 0
+    }
+
+    incr (ip, cb, timeWindow) {
+      increments++
+      this.current++
+      cb(null, { current: this.current, ttl: timeWindow })
+    }
+
+    child () {
+      return this
+    }
+  }
+
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false,
+    max: 2,
+    timeWindow: 1000
+  })
+
+  const checkCustomStore = fastify.createRateLimit({ store: CountingStore })
+  const checkRegisteredStore = fastify.createRateLimit()
+  fastify.get('/custom', async (req) => checkCustomStore(req))
+  fastify.get('/registered', async (req) => checkRegisteredStore(req))
+
+  t.assert.deepStrictEqual(constructed, 1)
+  // The override store is instantiated with the merged limiter options,
+  // the same contract as a store passed at registration.
+  t.assert.deepStrictEqual(storeOptions.max, 2)
+  t.assert.deepStrictEqual(storeOptions.timeWindow, 1000)
+
+  let res = await fastify.inject('/custom')
+  t.assert.deepStrictEqual(res.json().remaining, 1)
+
+  res = await fastify.inject('/custom')
+  t.assert.deepStrictEqual(res.json().remaining, 0)
+
+  res = await fastify.inject('/custom')
+  t.assert.deepStrictEqual(res.json().isExceeded, true)
+  t.assert.deepStrictEqual(increments, 3)
+
+  // The registered store was not touched by the custom-store limiter
+  res = await fastify.inject('/registered')
+  t.assert.deepStrictEqual(res.json().remaining, 1)
+  t.assert.deepStrictEqual(increments, 3)
+})
+
+test('With a store override in fastify.rateLimit options it uses that store, not the registered one', async t => {
+  t.plan(4)
+
+  let constructed = 0
+  let increments = 0
+  class CountingStore {
+    constructor () {
+      constructed++
+      this.current = 0
+    }
+
+    incr (ip, cb, timeWindow) {
+      increments++
+      this.current++
+      cb(null, { current: this.current, ttl: timeWindow })
+    }
+
+    child () {
+      return this
+    }
+  }
+
+  const fastify = Fastify()
+  await fastify.register(rateLimit, {
+    global: false,
+    max: 100,
+    timeWindow: 1000
+  })
+
+  fastify.get('/', {
+    preHandler: fastify.rateLimit({ store: CountingStore, max: 1 })
+  }, async () => 'hello')
+
+  let res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  t.assert.deepStrictEqual(constructed, 1)
+  t.assert.deepStrictEqual(increments, 2)
+})
