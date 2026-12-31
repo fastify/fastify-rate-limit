@@ -52,7 +52,11 @@ function normalizeAllowList (allowList) {
     return new Set(allowList)
   }
 
-  return allowList || null
+  if (!allowList || allowList instanceof Set || typeof allowList === 'function') {
+    return allowList || null
+  }
+
+  throw new Error('allowList must be an array, a Set, or a function')
 }
 
 function normalizeIPv6Subnet (ipv6Subnet) {
