@@ -63,6 +63,17 @@ function normalizeIPv6Subnet (ipv6Subnet) {
   return defaultIPv6Subnet
 }
 
+// `parse` from @lukeed/ms returns undefined for strings it cannot parse
+// (e.g. 'banana' or '-5s'). Storing that as the window makes every ttl
+// NaN and the window never expire, so fall back to the default window,
+// matching how invalid numeric windows are already handled.
+function parseTimeWindow (timeWindow) {
+  const parsed = parse(timeWindow)
+  return Number.isFinite(parsed) && parsed >= 0
+    ? Math.trunc(parsed)
+    : defaultTimeWindow
+}
+
 const defaultKeyGenerator = (req, ipv6Subnet) => normalizeIP(req.ip, ipv6Subnet)
 
 const defaultErrorResponse = (_req, context) => {
@@ -112,7 +123,7 @@ async function fastifyRateLimit (fastify, settings) {
   if (Number.isFinite(settings.timeWindow) && settings.timeWindow >= 0) {
     globalParams.timeWindow = Math.trunc(settings.timeWindow)
   } else if (typeof settings.timeWindow === 'string') {
-    globalParams.timeWindow = parse(settings.timeWindow)
+    globalParams.timeWindow = parseTimeWindow(settings.timeWindow)
   } else if (
     typeof settings.timeWindow === 'function'
   ) {
@@ -201,7 +212,7 @@ function mergeParams (...params) {
   if (Number.isFinite(result.timeWindow) && result.timeWindow >= 0) {
     result.timeWindow = Math.trunc(result.timeWindow)
   } else if (typeof result.timeWindow === 'string') {
-    result.timeWindow = parse(result.timeWindow)
+    result.timeWindow = parseTimeWindow(result.timeWindow)
   } else if (typeof result.timeWindow !== 'function') {
     result.timeWindow = defaultTimeWindow
   }
