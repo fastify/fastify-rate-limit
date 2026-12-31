@@ -1495,3 +1495,42 @@ test('wrong timewindow', async (t) => {
   t.assert.deepStrictEqual(res.headers['x-ratelimit-remaining'], '0')
   clock.reset()
 })
+
+test('unparsable string timeWindow falls back to the default window', async (t) => {
+  const fastify = Fastify()
+  await fastify.register(rateLimit, { max: 1, timeWindow: 'banana' })
+
+  fastify.get('/', async () => 'hello!')
+
+  let res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+  t.assert.deepStrictEqual(res.headers['x-ratelimit-reset'], '60')
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  t.assert.deepStrictEqual(res.headers['retry-after'], '60')
+  t.assert.deepStrictEqual(
+    JSON.parse(res.payload).message,
+    'Rate limit exceeded, retry in 1 minute'
+  )
+})
+
+test('unparsable route string timeWindow falls back to the default window', async (t) => {
+  const fastify = Fastify()
+  await fastify.register(rateLimit, { max: 1, timeWindow: '1s' })
+
+  fastify.get(
+    '/',
+    { config: { rateLimit: { timeWindow: 'banana' } } },
+    async () => 'hello!'
+  )
+
+  let res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 200)
+
+  res = await fastify.inject('/')
+  t.assert.deepStrictEqual(res.statusCode, 429)
+  // Same fallback as the numeric -5 case in 'wrong timewindow' above:
+  // the 60s default, not NaN and not the global 1s window.
+  t.assert.deepStrictEqual(res.headers['retry-after'], '60')
+})
