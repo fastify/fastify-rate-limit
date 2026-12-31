@@ -11,6 +11,7 @@ const RedisStore = require('./store/RedisStore')
 const defaultMax = 1000
 const defaultTimeWindow = 60000
 const defaultHook = 'onRequest'
+const validHooks = new Set(['onRequest', 'preParsing', 'preValidation', 'preHandler'])
 const defaultIPv6Subnet = 64
 
 const defaultHeaders = {
@@ -45,6 +46,18 @@ function normalizeIP (ip, ipv6Subnet = defaultIPv6Subnet) {
   }
 
   return address.correctForm()
+}
+
+function normalizeHook (hook, fallback) {
+  if (hook === undefined || hook === null) {
+    return fallback
+  }
+
+  if (!validHooks.has(hook)) {
+    throw new Error(`hook must be one of: ${[...validHooks].join(', ')}`)
+  }
+
+  return hook
 }
 
 function normalizeAllowList (allowList) {
@@ -121,7 +134,7 @@ async function fastifyRateLimit (fastify, settings) {
     globalParams.timeWindow = defaultTimeWindow
   }
 
-  globalParams.hook = settings.hook || defaultHook
+  globalParams.hook = normalizeHook(settings.hook, defaultHook)
   globalParams.allowList = normalizeAllowList(settings.allowList)
   globalParams.ban = Number.isFinite(settings.ban) && settings.ban >= 0 ? Math.trunc(settings.ban) : -1
   globalParams.onBanReach = typeof settings.onBanReach === 'function' ? settings.onBanReach : defaultOnFn
@@ -218,6 +231,7 @@ function mergeParams (...params) {
     result.ban = -1
   }
 
+  result.hook = normalizeHook(result.hook, params[0].hook)
   result.allowList = normalizeAllowList(result.allowList)
   result.ipv6Subnet = normalizeIPv6Subnet(result.ipv6Subnet)
 
